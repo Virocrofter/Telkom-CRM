@@ -1,0 +1,212 @@
+import { useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  DndContext, PointerSensor, useDraggable, useDroppable, useSensor, useSensors,
+  type DragEndEvent, type DragStartEvent,
+} from '@dnd-kit/core';
+import { supabase } from '../lib/supabase';
+import { qk } from '../lib/queries';
+import {
+  STAGES, normalisePhone, toDateStr,
+  type Lead, type Profile, type Stage,
+} from '../types';
+import LostReasonModal from './LostReasonModal';
+
+interface Props {
+  leads: Lead[];
+  profiles: Profile[];
+  search: string;
+  sourceFilter: string;
+  toast: (msg: string) => void;
+  onOpenLead: (lead: Lead) => void;
+  pendingLost: { lead: Lead; toStage: Stage } | null;
+  setPendingLost: (v: { lead: Lead; toStage: Stage } | null) => void;
+}
+
+function followUpBadge(lead: Lead, today: string) {
+  if (lead.stage === 'Active' || lead.stage === 'Lost' || !lead.next_follow_up) return null;
+  if (lead.next_follow_up < today)
+    return <span className="badge badge-overdue">Overdue {lead.next_follow_up}</span>;
+  if (lead.next_follow_up === today)
+    return <span className="badge badge-today">Due today</span>;
+  return null;
+}
+
+function LeadCard({ lead, profiles, onOpenLead, onMoveStage, today }: {
+  lead: Lead;
+  profiles: Profile[];
+  onOpenLead: (lead: Lead) => void;
+  onMoveStage: (lead: Lead, toStage: Stage) => void;
+  today: string;
+}) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: lead.id });
+  const owner = profiles.find((p) => p.id === lead.assigned_to)?.full_name;
+  const wa = normalisePhone(lead.phone);
+
+  return (
+    <div
+      ref={setNodeRef}
+      className="lead-card"
+      style={{ opacity: isDragging ? 0.5 : 1 }}
+      onClick={() => onOpenLead(lead)}
+      {...attributes}
+      {...listeners}
+    >
+      <h4>{lead.full_name || 'Unnamed lead'}</h4>
+      {lead.suburb && <p className="sub">{lead.suburb}</p>}
+      {lead.package && <p className="sub">{lead.package}</p>}
+      <div className="card-row">
+        <span className="chip">{lead.source}</span>
+        {owner && <span className="badge badge-owner">{owner}</span>}
+        {followUpBadge(lead, today)}
+        {lead.stage === 'Lost' && lead.lost_reason_code && (
+          <span className="chip">Lost: {lead.lost_reason_code}</span>
+        )}
+      </div>
+      <div className="card-actions" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
+        {wa && (
+          <>
+            <a href={`https://wa.me/${wa}`} target="_blank" rel="noreferrer">WhatsApp</a>
+            <a href={`tel:+${wa}`}>Call</a>
+          </>
+        )}
+        <select
+          value={lead.stage}
+          onChange={(e) => onMoveStage(lead, e.target.value as Stage)}
+          aria-label="Change stage"
+        >
+          {STAGES.map((s) => <option key={s} value={s}>{s}</option>)}
+        </select>
+      </div>
+    </div>
+  );
+}
+
+function StageColumn({ stage, leads, children, muted }: {
+  stage: Stage;
+  leads: Lead[];
+  children: React.ReactNode;
+  muted: boolean;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: stage });
+  return (
+    <div ref={setNodeRef} className={`board-col${isOver ? ' drag-over' : ''}${muted ? ' muted' : ''}`}>
+      <div className="board-col-header">
+        <span>{stage}</span>
+        <span className="count-pill">{leads.length}</span>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+export default function PipelineBoard({
+  leads, profiles, search, sourceFilter, toast, onOpenLead,
+  pendingLost, setPendingLost,
+}: Props) {
+  const [hideLost, setHideLost] = useState(false);
+  const qc = useQueryClient();
+  const today = toDateStr(new Date());
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return leads.filter((l) => {
+      if (sourceFilter !== 'All' && l.source !== sourceFilter) return false;
+      if (!q) return true;
+      return [l.full_name, l.phone, l.suburb, l.campaign].some((v) =>
+        (v ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [leads, search, sourceFilter]);
+
+  async function moveStage(lead: Lead, toStage: Stage, lostOverride?: { code: string; note: string }) {
+    const payload: Record<string, unknown> = { stage: toStage };
+    if (toStage === 'Lost' && lostOverride) {
+      payload.lost_reason_code = lostOverride.code;
+      payload.lost_reason_note = lostOverride.note;
+    } else if (toStage !== 'Lost' && lead.stage === 'Lost') {
+      payload.lost_reason_code = '';
+      payload.lost_reason_note = '';
+    }
+
+    // optimistic update
+    const previous = qc.getQueryData<Lead[]>(qk.leads) ?? [];
+    qc.setQueryData<Lead[]>(qk.leads, previous.map((l) => (l.id === lead.id ? { ...l, ...payload } as Lead : l)));
+
+    const { error } = await supabase!.from('leads').update(payload).eq('id', lead.id);
+    if (error) {
+      qc.setQueryData(qk.leads, previous);
+      toast(`Move failed: ${error.message}`);
+    } else {
+      qc.invalidateQueries({ queryKey: qk.leads });
+    }
+  }
+
+  function requestMove(lead: Lead, toStage: Stage) {
+    if (toStage === 'Lost' && lead.stage !== 'Lost') {
+      setPendingLost({ lead, toStage });
+      return;
+    }
+    void moveStage(lead, toStage);
+  }
+
+  function onDragStart(_e: DragStartEvent) {}
+  function onDragEnd(e: DragEndEvent) {
+    const lead = leads.find((l) => l.id === e.active.id);
+    const toStage = e.over?.id as Stage | undefined;
+    if (!lead || !toStage || lead.stage === toStage) return;
+    requestMove(lead, toStage);
+  }
+
+  const lostLeads = filtered.filter((l) => l.stage === 'Lost');
+  const visibleStages = hideLost ? STAGES.filter((s) => s !== 'Lost') : STAGES;
+
+  return (
+    <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd}>
+      <div className="toolbar">
+        <label className="muted-text" style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+          <input type="checkbox" checked={hideLost} onChange={(e) => setHideLost(e.target.checked)} />
+          Hide Lost column
+        </label>
+      </div>
+      <div className="board">
+        {visibleStages.map((stage) => {
+          const col = filtered.filter((l) => l.stage === stage);
+          return (
+            <StageColumn key={stage} stage={stage} leads={col} muted={stage === 'Lost'}>
+              {col.map((lead) => (
+                <LeadCard
+                  key={lead.id}
+                  lead={lead}
+                  profiles={profiles}
+                  onOpenLead={onOpenLead}
+                  onMoveStage={requestMove}
+                  today={today}
+                />
+              ))}
+            </StageColumn>
+          );
+        })}
+        {hideLost && (
+          <div className="board-col muted" style={{ textAlign: 'center' }}>
+            <button className="btn btn-sm" onClick={() => setHideLost(false)}>
+              Show Lost ({lostLeads.length})
+            </button>
+          </div>
+        )}
+      </div>
+
+      {pendingLost && (
+        <LostReasonModal
+          onCancel={() => setPendingLost(null)}
+          onConfirm={(code, note) => {
+            const { lead, toStage } = pendingLost;
+            setPendingLost(null);
+            void moveStage(lead, toStage, { code, note });
+          }}
+        />
+      )}
+    </DndContext>
+  );
+}
