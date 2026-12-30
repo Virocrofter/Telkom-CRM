@@ -64,6 +64,19 @@ export interface AdSpendDaily {
   created_at: string;
 }
 
+export interface MessageLog {
+  id: string;
+  lead_id: string;
+  direction: 'inbound' | 'outbound';
+  provider: string;
+  provider_message_id: string | null;
+  template_name: string;
+  status: 'queued' | 'accepted' | 'sent' | 'delivered' | 'read' | 'failed';
+  error_text: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export const STAGES = [
   'New lead',
   'Contacted',

@@ -99,7 +99,9 @@ a { color: var(--red); }
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface);
-  min-width: 200px;
+  min-width: 240px;
+  flex: 1 1 240px;
+  max-width: 420px;
 }
 
 .board {
@@ -169,7 +171,15 @@ a { color: var(--red); }
   padding: 0.15rem 0.5rem;
   color: var(--text);
 }
-.card-actions select { font-size: 0.75rem; padding: 0.15rem; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); max-width: 110px; }
+.card-stage-row { margin-top: 0.4rem; }
+.card-stage-row select {
+  width: 100%;
+  font-size: 0.78rem;
+  padding: 0.25rem 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
 
 .drawer-overlay {
   position: fixed;

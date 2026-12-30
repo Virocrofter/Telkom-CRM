@@ -1,37 +1,96 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { supabase } from './supabase';
-import type { AdSpendDaily, Lead, Note, Profile, StageEvent } from '../types';
+import type { AdSpendDaily, Lead, MessageLog, Note, Profile, StageEvent } from '../types';
 
-async function fetchAll<T>(fn: (from: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
+const PAGE_CHUNK = 1000;
+
+/**
+ * Paginated fetch-all: keeps calling fetcher(offset) with increasing offsets
+ * until a chunk returns fewer than `chunk` rows. Guarantees no silent
+ * truncation at the PostgREST max_rows limit.
+ */
+export async function fetchAllPages<T>(
+  fetcher: (offset: number) => Promise<T[]>,
+  chunk: number = PAGE_CHUNK,
+): Promise<T[]> {
   const out: T[] = [];
-  let from = 0;
+  let offset = 0;
   for (;;) {
-    const { data, error } = await fn(from);
-    if (error) throw new Error(error.message);
-    if (!data || data.length === 0) return out;
-    out.push(...data);
-    if (data.length < 1000) return out;
-    from += 1000;
+    const rows = await fetcher(offset);
+    out.push(...rows);
+    if (rows.length < chunk) return out;
+    offset += chunk;
   }
+}
+
+/**
+ * Build a PostgREST-safe search filter for leads (name, phone, suburb, campaign).
+ * ilike patterns escape % _ and \; commas/parens are stripped because or()
+ * filters treat them as syntax.
+ */
+export function leadsSearchOr(search: string): string | null {
+  const cleaned = search.replace(/[(),]/g, ' ').trim();
+  if (!cleaned) return null;
+  const escaped = cleaned.replace(/[\\%_]/g, (c) => '\\' + c);
+  const fields = ['full_name', 'phone', 'suburb', 'campaign'];
+  return fields.map((f) => `${f}.ilike.*${escaped}*`).join(',');
 }
 
 export const qk = {
   leads: ['leads'] as const,
+  leadsPage: (page: number, search: string, source: string) => ['leads-page', page, search, source] as const,
   profiles: ['profiles'] as const,
   notes: (leadId: string) => ['notes', leadId] as const,
   stageEvents: (leadId: string) => ['stage-events', leadId] as const,
+  messageLog: (leadId: string) => ['message-log', leadId] as const,
   adSpend: ['ad-spend'] as const,
 };
 
+/** Fetch ALL non-deleted leads in deterministic order (created_at desc, id asc). */
+export async function fetchAllLeads(): Promise<Lead[]> {
+  return fetchAllPages<Lead>(async (offset) => {
+    const { data } = await supabase!
+      .from('leads')
+      .select('*')
+      .is('deleted_at', null)
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: true })
+      .range(offset, offset + PAGE_CHUNK - 1);
+    return (data ?? []) as Lead[];
+  });
+}
+
 export function useLeads() {
+  return useQuery({ queryKey: qk.leads, queryFn: fetchAllLeads });
+}
+
+export const LEADS_PAGE_SIZE = 50;
+
+export interface LeadsPageResult {
+  rows: Lead[];
+  count: number;
+}
+
+/** Server-side paginated + filtered leads for the table view. */
+export function useLeadsPage(page: number, search: string, sourceFilter: string) {
   return useQuery({
-    queryKey: qk.leads,
-    queryFn: async () => {
-      const rows = await fetchAll<Lead>((from) =>
-        supabase!.from('leads').select('*').is('deleted_at', null).order('created_at', { ascending: false }).range(from, from + 999)
-      );
-      return rows;
+    queryKey: qk.leadsPage(page, search, sourceFilter),
+    placeholderData: (prev) => prev,
+    queryFn: async (): Promise<LeadsPageResult> => {
+      let query = supabase!
+        .from('leads')
+        .select('*', { count: 'exact' })
+        .is('deleted_at', null)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true });
+      if (sourceFilter !== 'All') query = query.eq('source', sourceFilter);
+      const or = leadsSearchOr(search);
+      if (or) query = query.or(or);
+      const from = page * LEADS_PAGE_SIZE;
+      const { data, count, error } = await query.range(from, from + LEADS_PAGE_SIZE - 1);
+      if (error) throw new Error(error.message);
+      return { rows: (data ?? []) as Lead[], count: count ?? 0 };
     },
   });
 }
@@ -84,6 +143,35 @@ export function useStageEvents(leadId: string | null) {
   });
 }
 
+export interface MessageLogState {
+  rows: MessageLog[];
+  needsMigration: boolean;
+}
+
+export function useMessageLog(leadId: string | null) {
+  return useQuery({
+    queryKey: qk.messageLog(leadId ?? ''),
+    enabled: !!leadId,
+    retry: false,
+    queryFn: async (): Promise<MessageLogState> => {
+      const { data, error } = await supabase!
+        .from('message_log')
+        .select('*')
+        .eq('lead_id', leadId!)
+        .order('created_at', { ascending: false })
+        .limit(50);
+      if (error) {
+        // 42P01 = relation does not exist (0002 migration not run yet)
+        if ((error as { code?: string }).code === '42P01') {
+          return { rows: [], needsMigration: true };
+        }
+        throw new Error(error.message);
+      }
+      return { rows: (data ?? []) as MessageLog[], needsMigration: false };
+    },
+  });
+}
+
 export function useAdSpend() {
   return useQuery({
     queryKey: qk.adSpend,
@@ -106,7 +194,10 @@ export function useRealtimeLeads() {
     if (!client) return;
     const channel = client
       .channel('crm-changes')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'leads' }, () => qc.invalidateQueries({ queryKey: qk.leads }))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'leads' }, () => {
+        qc.invalidateQueries({ queryKey: qk.leads });
+        qc.invalidateQueries({ queryKey: ['leads-page'] });
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'stage_events' }, () => qc.invalidateQueries({ queryKey: ['stage-events'] }))
       .subscribe();
     return () => {

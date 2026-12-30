@@ -70,6 +70,8 @@ function LeadCard({ lead, profiles, onOpenLead, onMoveStage, today }: {
             <a href={`tel:+${wa}`}>Call</a>
           </>
         )}
+      </div>
+      <div className="card-stage-row" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
         <select
           value={lead.stage}
           onChange={(e) => onMoveStage(lead, e.target.value as Stage)}

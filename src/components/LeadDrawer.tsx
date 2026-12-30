@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { qk, useNotes, useRealtimeNotes, useStageEvents } from '../lib/queries';
+import { qk, useMessageLog, useNotes, useRealtimeNotes, useStageEvents } from '../lib/queries';
 import {
   COVERAGES, SOURCES, STAGES,
   type Lead, type Profile, type Source, type Stage,
@@ -54,6 +54,7 @@ export default function LeadDrawer({ lead, profiles, onClose, toast }: Props) {
 
   const { data: notes } = useNotes(isNew ? null : lead.id);
   const { data: events } = useStageEvents(isNew ? null : lead.id);
+  const { data: messageLog } = useMessageLog(isNew ? null : lead.id);
   useRealtimeNotes(isNew ? null : lead.id);
   const qc = useQueryClient();
 
@@ -299,6 +300,26 @@ export default function LeadDrawer({ lead, profiles, onClose, toast }: Props) {
                 </div>
               ))}
               {(events ?? []).length === 0 && <p className="muted-text">No stage changes yet.</p>}
+            </div>
+
+            <div className="drawer-section">
+              <h3>WhatsApp log</h3>
+              {messageLog?.needsMigration && (
+                <p className="muted-text">Run 0002_batch2.sql to enable message logs.</p>
+              )}
+              {!messageLog?.needsMigration && (messageLog?.rows.length ?? 0) === 0 && (
+                <p className="muted-text">No messages logged for this lead yet.</p>
+              )}
+              {(messageLog?.rows ?? []).map((m) => (
+                <div className="event-item" key={m.id}>
+                  <span className={`badge ${m.status === 'failed' ? 'badge-overdue' : m.status === 'delivered' || m.status === 'read' ? 'badge-owner' : 'badge-today'}`}>
+                    {m.status}
+                  </span>{' '}
+                  {m.direction} · {m.template_name || m.provider}
+                  {m.status === 'failed' && m.error_text && <div className="meta">{m.error_text}</div>}
+                  <div className="meta">{new Date(m.created_at).toLocaleString('en-ZA')}</div>
+                </div>
+              ))}
             </div>
           </>
         )}

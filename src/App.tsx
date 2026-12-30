@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { useQuery } from '@tanstack/react-query';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { qk, useLeads, useProfiles, useRealtimeLeads } from './lib/queries';
+import { parseCsvFile, type CsvTable } from './lib/csv';
 import { SOURCES, type Lead, type Stage } from './types';
 import Login from './components/Login';
 import SetupScreen from './components/SetupScreen';
@@ -10,6 +11,7 @@ import PipelineBoard from './components/PipelineBoard';
 import LeadsTable from './components/LeadsTable';
 import Dashboard from './components/Dashboard';
 import LeadDrawer from './components/LeadDrawer';
+import ImportModal from './components/ImportModal';
 
 type View = 'pipeline' | 'leads' | 'dashboard';
 type DrawerState = { mode: 'new' } | { mode: 'edit'; lead: Lead } | null;
@@ -23,6 +25,7 @@ export default function App() {
   const [drawer, setDrawer] = useState<DrawerState>(null);
   const [pendingLost, setPendingLost] = useState<{ lead: Lead; toStage: Stage } | null>(null);
   const [toastMsg, setToastMsg] = useState('');
+  const [csvTable, setCsvTable] = useState<CsvTable | null>(null);
 
   useEffect(() => {
     if (!supabase) return;
@@ -55,6 +58,8 @@ export default function App() {
       setSourceFilter={setSourceFilter}
       drawer={drawer}
       setDrawer={setDrawer}
+      csvTable={csvTable}
+      setCsvTable={setCsvTable}
       pendingLost={pendingLost}
       setPendingLost={setPendingLost}
       toast={toast}
@@ -63,7 +68,7 @@ export default function App() {
   );
 }
 
-function Shell({ session, view, setView, search, setSearch, sourceFilter, setSourceFilter, drawer, setDrawer, pendingLost, setPendingLost, toast, toastMsg }: {
+function Shell({ session, view, setView, search, setSearch, sourceFilter, setSourceFilter, drawer, setDrawer, csvTable, setCsvTable, pendingLost, setPendingLost, toast, toastMsg }: {
   session: Session;
   view: View;
   setView: (v: View) => void;
@@ -73,6 +78,8 @@ function Shell({ session, view, setView, search, setSearch, sourceFilter, setSou
   setSourceFilter: (s: string) => void;
   drawer: DrawerState;
   setDrawer: (d: DrawerState) => void;
+  csvTable: CsvTable | null;
+  setCsvTable: (t: CsvTable | null) => void;
   pendingLost: { lead: Lead; toStage: Stage } | null;
   setPendingLost: (v: { lead: Lead; toStage: Stage } | null) => void;
   toast: (m: string) => void;
@@ -121,6 +128,21 @@ function Shell({ session, view, setView, search, setSearch, sourceFilter, setSou
   }
 
   const openLead = (lead: Lead) => setDrawer({ mode: 'edit', lead });
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const existingPhoneKeys = new Set(
+    (leads ?? []).map((l) => l.phone_key).filter((k): k is string => !!k),
+  );
+
+  async function handleFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setCsvTable(await parseCsvFile(file));
+    } catch (err) {
+      toast(`Could not read file: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
 
   return (
     <>
@@ -135,6 +157,14 @@ function Shell({ session, view, setView, search, setSearch, sourceFilter, setSou
         </nav>
         <div className="header-actions">
           <button className="btn btn-primary btn-sm" onClick={() => setDrawer({ mode: 'new' })}>New lead</button>
+          <button className="btn btn-ghost-dark btn-sm" onClick={() => fileInputRef.current?.click()}>Import CSV</button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".csv,.tsv,.txt"
+            style={{ display: 'none' }}
+            onChange={handleFileChosen}
+          />
           <span className="header-user">{session.user.email}</span>
           <button className="btn btn-ghost-dark btn-sm" onClick={signOut}>Sign out</button>
         </div>
@@ -168,15 +198,24 @@ function Shell({ session, view, setView, search, setSearch, sourceFilter, setSou
         />
       )}
       {view === 'leads' && (
-        <LeadsTable leads={leads ?? []} search={search} sourceFilter={sourceFilter} onOpenLead={openLead} />
+        <LeadsTable search={search} sourceFilter={sourceFilter} onOpenLead={openLead} />
       )}
-      {view === 'dashboard' && <Dashboard leads={leads ?? []} toast={toast} />}
+      {view === 'dashboard' && <Dashboard leads={leads ?? []} role={profile.role} toast={toast} />}
 
       {drawer && (
         <LeadDrawer
           lead={drawer.mode === 'edit' ? drawer.lead : null}
           profiles={profiles ?? []}
           onClose={() => setDrawer(null)}
+          toast={toast}
+        />
+      )}
+
+      {csvTable && (
+        <ImportModal
+          table={csvTable}
+          existingPhoneKeys={existingPhoneKeys}
+          onClose={() => setCsvTable(null)}
           toast={toast}
         />
       )}
