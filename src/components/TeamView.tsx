@@ -1,18 +1,21 @@
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
-import { useAllProfiles, useDemoMode, useSetDemoMode } from '../lib/queries';
-import { extractFunctionResult, generatePassword, type FunctionResult } from '../lib/team';
+import { qk, useAllProfiles, useDemoMode, useSetDemoMode } from '../lib/queries';
+import { generatePassword, invokeStaffFunction, type InvokeFn } from '../lib/team';
 import { formatErrorMessage } from '../lib/errors';
-import { qk } from '../lib/queries';
 import { ROLES, type Profile, type Role } from '../types';
-import { RUN_0003_MESSAGE } from '../lib/simulate';
 
 const ROLES_LIST: Role[] = [...ROLES];
 
 interface Props {
   myRole: Role;
   toast: (m: string) => void;
+}
+
+function makeInvokeFn(): InvokeFn {
+  return (body: unknown) =>
+    supabase!.functions.invoke('admin-staff', { body: body as Record<string, unknown> });
 }
 
 export default function TeamView({ myRole, toast }: Props) {
@@ -32,18 +35,13 @@ export default function TeamView({ myRole, toast }: Props) {
     setSavingRow(true);
     setRowError('');
     try {
-      const { data, error: fnError } = await supabase!.functions.invoke('admin-staff', {
-        body: { action: 'update', user_id: p.id, role: editRow.role, active: editRow.active, phone: editRow.phone },
+      await invokeStaffFunction(makeInvokeFn(), {
+        action: 'update', user_id: p.id, role: editRow.role, active: editRow.active, phone: editRow.phone,
       });
-      const result: FunctionResult<unknown> = extractFunctionResult(data, fnError);
-      if (!result.ok) {
-        setRowError(result.message);
-      } else {
-        toast('Staff updated.');
-        setEditRow(null);
-        qc.invalidateQueries({ queryKey: ['all-profiles'] });
-        qc.invalidateQueries({ queryKey: qk.profiles });
-      }
+      toast('Staff updated.');
+      setEditRow(null);
+      void qc.invalidateQueries({ queryKey: ['all-profiles'] }).catch(() => {});
+      void qc.invalidateQueries({ queryKey: qk.profiles }).catch(() => {});
     } catch (err) {
       setRowError(formatErrorMessage(err));
     } finally {
@@ -95,9 +93,6 @@ export default function TeamView({ myRole, toast }: Props) {
             />
             Demo mode (show "Simulate Meta lead" button)
           </label>
-          {demoMode?.needsMigration && (
-            <p className="muted-text">{RUN_0003_MESSAGE.replace('0003_ingest_pipeline', '0004_team_churn_and_controls')}</p>
-          )}
         </div>
       )}
 
@@ -189,8 +184,8 @@ export default function TeamView({ myRole, toast }: Props) {
         <InviteStaffModal
           onClose={() => setShowInvite(false)}
           onInvited={() => {
-            qc.invalidateQueries({ queryKey: ['all-profiles'] });
-            qc.invalidateQueries({ queryKey: qk.profiles });
+            void qc.invalidateQueries({ queryKey: ['all-profiles'] }).catch(() => {});
+            void qc.invalidateQueries({ queryKey: qk.profiles }).catch(() => {});
           }}
           toast={toast}
         />
@@ -199,7 +194,15 @@ export default function TeamView({ myRole, toast }: Props) {
   );
 }
 
-function InviteStaffModal({ onClose, onInvited, toast }: { onClose: () => void; onInvited: () => void; toast: (m: string) => void }) {
+interface InviteProps {
+  onClose: () => void;
+  onInvited: () => void;
+  toast: (m: string) => void;
+  /** Test hook: shorter timeout for the hang regression test. */
+  timeoutMs?: number;
+}
+
+export function InviteStaffModal({ onClose, onInvited, toast, timeoutMs = 30_000 }: InviteProps) {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -213,17 +216,16 @@ function InviteStaffModal({ onClose, onInvited, toast }: { onClose: () => void; 
     setBusy(true);
     setErrorMsg('');
     try {
-      const { data, error } = await supabase!.functions.invoke('admin-staff', {
-        body: { action: 'invite', email, password, full_name: fullName, role, phone },
-      });
-      const result = extractFunctionResult<{ user_id: string }>(data, error);
-      if (!result.ok) {
-        setErrorMsg(result.message);
-      } else {
-        setSuccess({ email, password });
-        onInvited();
-        toast('Staff account created.');
-      }
+      const result = await invokeStaffFunction<{ ok: boolean; user_id: string }>(
+        makeInvokeFn(),
+        { action: 'invite', email, password, full_name: fullName, role, phone },
+        timeoutMs,
+      );
+      // Success UI first, then non-blocking refresh so a background refetch
+      // failure can never turn a successful invite into an error state.
+      setSuccess({ email, password });
+      onInvited();
+      toast(`Staff account created (${result.user_id.slice(0, 8)}…).`);
     } catch (err) {
       setErrorMsg(formatErrorMessage(err));
     } finally {
@@ -262,17 +264,18 @@ function InviteStaffModal({ onClose, onInvited, toast }: { onClose: () => void; 
         ) : (
           <>
             <div className="field" style={{ marginBottom: '0.6rem' }}>
-              <label>Full name</label>
-              <input value={fullName} onChange={(e) => setFullName(e.target.value)} />
+              <label htmlFor="invite-name">Full name</label>
+              <input id="invite-name" value={fullName} onChange={(e) => setFullName(e.target.value)} />
             </div>
             <div className="field" style={{ marginBottom: '0.6rem' }}>
-              <label>Email</label>
-              <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+              <label htmlFor="invite-email">Email</label>
+              <input id="invite-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
             </div>
             <div className="field" style={{ marginBottom: '0.6rem' }}>
-              <label>Temporary password (min 8 chars)</label>
+              <label htmlFor="invite-password">Temporary password (min 8 chars)</label>
               <div style={{ display: 'flex', gap: '0.4rem' }}>
                 <input
+                  id="invite-password"
                   type="text"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
