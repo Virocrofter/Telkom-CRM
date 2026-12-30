@@ -4,7 +4,7 @@ import { supabase } from '../lib/supabase';
 import { formatErrorMessage } from '../lib/errors';
 import { qk, useAdSpend } from '../lib/queries';
 import {
-  activatedInPeriod, activeCustomers, costPerActivation, costPerLead, dueToday,
+  activatedInPeriod, activeCustomers, churnedInPeriod, costPerActivation, costPerLead, dueToday,
   filterLeadsInPeriod, filterSpendInPeriod, installsBooked, lostReasonBreakdown,
   monthlyRecurringValue, overdueFollowUps, resolveRange, sourceBreakdown, sumSpend,
   winRate, type PresetRange,
@@ -52,6 +52,7 @@ export default function Dashboard({ leads, role, toast }: { leads: Lead[]; role:
   const cpl = costPerLead(spendTotal, periodLeads, sourceFilter);
   const cpa = costPerActivation(spendTotal, activated);
   const wr = winRate(periodLeads);
+  const churned = useMemo(() => churnedInPeriod(leads, range), [leads, range]);
   const lostReasons = useMemo(() => lostReasonBreakdown(periodLeads), [periodLeads]);
   const bySource = useMemo(() => sourceBreakdown(periodLeads), [periodLeads]);
 
@@ -124,6 +125,10 @@ export default function Dashboard({ leads, role, toast }: { leads: Lead[]; role:
         <div className="kpi-card">
           <div className="kpi-label">Win rate (period)</div>
           <div className="kpi-value">{wr === 'n/a' ? 'n/a' : `${(wr * 100).toFixed(1)}%`}</div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-label">Churned in period</div>
+          <div className="kpi-value">{churned.length}</div>
         </div>
       </div>
       <p className="muted-text">

@@ -1,5 +1,7 @@
 export type Role = 'admin' | 'manager' | 'agent' | 'viewer';
 
+export const ROLES: readonly Role[] = ['admin', 'manager', 'agent', 'viewer'];
+
 export interface Profile {
   id: string;
   full_name: string;
@@ -34,6 +36,8 @@ export interface Lead {
   created_by: string | null;
   deleted_at: string | null;
   is_repeat_enquiry: boolean;
+  churned_at: string | null;
+  churn_reason: string;
   version: number;
   created_at: string;
   updated_at: string;
@@ -88,7 +92,11 @@ export const STAGES = [
   'Lost',
 ] as const;
 
-export type Stage = (typeof STAGES)[number];
+/** All stages allowed by the DB check constraint (includes Churned). */
+export const ALL_STAGES = [...STAGES, 'Churned'] as const;
+
+export type Stage = (typeof ALL_STAGES)[number];
+export type BoardStage = (typeof STAGES)[number];
 
 export const SOURCES = [
   'Meta ad',

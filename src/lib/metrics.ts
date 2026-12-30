@@ -105,20 +105,33 @@ export function winRate(leadsInPeriod: Lead[]): number | 'n/a' {
   return won / denom;
 }
 
-/** Snapshot: overdue follow-ups (strictly < today, not Active/Lost). */
+/** Snapshot: overdue follow-ups (strictly < today, not Active/Lost/Churned). */
 export function overdueFollowUps(leads: Lead[], today: string): Lead[] {
   return leads.filter(
     (l) => !l.deleted_at && l.next_follow_up && l.next_follow_up < today
-      && l.stage !== 'Active' && l.stage !== 'Lost',
+      && l.stage !== 'Active' && l.stage !== 'Lost' && l.stage !== 'Churned',
   );
 }
 
-/** Snapshot: follow-ups due exactly today (not Active/Lost). */
+/** Snapshot: follow-ups due exactly today (not Active/Lost/Churned). */
 export function dueToday(leads: Lead[], today: string): Lead[] {
   return leads.filter(
     (l) => !l.deleted_at && l.next_follow_up === today
-      && l.stage !== 'Active' && l.stage !== 'Lost',
+      && l.stage !== 'Active' && l.stage !== 'Lost' && l.stage !== 'Churned',
   );
+}
+
+/**
+ * Churned customers whose churn happened inside the period (churned_at).
+ * Legacy rows without churned_at fall back to created_at for the date test
+ * only when they are currently Churned.
+ */
+export function churnedInPeriod(leads: Lead[], range: DateRange): Lead[] {
+  return leads.filter((l) => {
+    if (l.deleted_at || l.stage !== 'Churned') return false;
+    const day = (l.churned_at ?? l.created_at ?? '').slice(0, 10);
+    return day >= range.from && day <= range.to;
+  });
 }
 
 export function installsBooked(leads: Lead[]): number {

@@ -110,6 +110,61 @@ export function useProfiles() {
   });
 }
 
+/** All profiles incl. deactivated — manager/admin only (RLS-gated). */
+export function useAllProfiles() {
+  return useQuery({
+    queryKey: ['all-profiles'],
+    retry: false,
+    queryFn: async () => {
+      const { data, error } = await supabase!
+        .from('profiles')
+        .select('id, full_name, role, active, phone, created_at')
+        .order('full_name');
+      if (error) throw new Error(error.message);
+      return (data ?? []) as Profile[];
+    },
+  });
+}
+
+export interface DemoMode {
+  enabled: boolean;
+  needsMigration: boolean;
+}
+
+export function useDemoMode() {
+  return useQuery({
+    queryKey: ['demo-mode'],
+    retry: false,
+    queryFn: async (): Promise<DemoMode> => {
+      const { data, error } = await supabase!
+        .from('app_settings')
+        .select('value')
+        .eq('key', 'demo_mode')
+        .maybeSingle();
+      if (error) {
+        if ((error as { code?: string }).code === 'PGRST202') {
+          return { enabled: true, needsMigration: true };
+        }
+        // Non-destructive default when settings are unreadable.
+        return { enabled: true, needsMigration: false };
+      }
+      const enabled = (data?.value as { enabled?: boolean } | null)?.enabled ?? true;
+      return { enabled, needsMigration: false };
+    },
+  });
+}
+
+export function useSetDemoMode() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (p_enabled: boolean) => {
+      const { error } = await supabase!.rpc('set_demo_mode', { p_enabled });
+      if (error) throw error;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['demo-mode'] }),
+  });
+}
+
 export function useNotes(leadId: string | null) {
   return useQuery({
     queryKey: qk.notes(leadId ?? ''),

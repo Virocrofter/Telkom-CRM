@@ -17,6 +17,7 @@ function makeLead(partial: Partial<Lead>): Lead {
     lost_reason_code: '', lost_reason_note: '', assigned_to: null,
     last_contacted_at: null, first_response_at: null, activated_at: null,
     created_by: null, deleted_at: null, is_repeat_enquiry: false,
+    churned_at: null, churn_reason: '',
     version: 1, created_at: '2026-12-30T00:00:00Z', updated_at: '2026-12-30T00:00:00Z',
     leadgen_id: null,
     ...partial,
@@ -38,6 +39,7 @@ describe('Repeat enquiry badge on pipeline cards', () => {
           sourceFilter="All"
           toast={() => {}}
           onOpenLead={() => {}}
+          canWrite={true}
           pendingLost={null}
           setPendingLost={() => {}}
         />

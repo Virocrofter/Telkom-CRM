@@ -2,17 +2,18 @@ import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   DndContext, PointerSensor, useDraggable, useDroppable, useSensor, useSensors,
-  type DragEndEvent, type DragStartEvent,
+  type DragEndEvent,
 } from '@dnd-kit/core';
 import { supabase } from '../lib/supabase';
 import { qk } from '../lib/queries';
 import { formatErrorMessage } from '../lib/errors';
 import {
-  STAGES, normalisePhone, toDateStr,
+  ALL_STAGES, STAGES, normalisePhone, toDateStr,
   type Lead, type Profile, type Stage,
 } from '../types';
 import { REPEAT_BADGE_LABEL, REPEAT_BADGE_TITLE } from '../lib/simulate';
 import LostReasonModal from './LostReasonModal';
+import ChurnModal from './ChurnModal';
 
 interface Props {
   leads: Lead[];
@@ -21,12 +22,13 @@ interface Props {
   sourceFilter: string;
   toast: (msg: string) => void;
   onOpenLead: (lead: Lead) => void;
+  canWrite: boolean;
   pendingLost: { lead: Lead; toStage: Stage } | null;
   setPendingLost: (v: { lead: Lead; toStage: Stage } | null) => void;
 }
 
 function followUpBadge(lead: Lead, today: string) {
-  if (lead.stage === 'Active' || lead.stage === 'Lost' || !lead.next_follow_up) return null;
+  if (lead.stage === 'Active' || lead.stage === 'Lost' || lead.stage === 'Churned' || !lead.next_follow_up) return null;
   if (lead.next_follow_up < today)
     return <span className="badge badge-overdue">Overdue {lead.next_follow_up}</span>;
   if (lead.next_follow_up === today)
@@ -34,14 +36,15 @@ function followUpBadge(lead: Lead, today: string) {
   return null;
 }
 
-function LeadCard({ lead, profiles, onOpenLead, onMoveStage, today }: {
+function LeadCard({ lead, profiles, onOpenLead, onMoveStage, today, canWrite }: {
   lead: Lead;
   profiles: Profile[];
   onOpenLead: (lead: Lead) => void;
   onMoveStage: (lead: Lead, toStage: Stage) => void;
   today: string;
+  canWrite: boolean;
 }) {
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: lead.id });
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: lead.id, disabled: !canWrite });
   const owner = profiles.find((p) => p.id === lead.assigned_to)?.full_name;
   const wa = normalisePhone(lead.phone);
 
@@ -51,8 +54,7 @@ function LeadCard({ lead, profiles, onOpenLead, onMoveStage, today }: {
       className="lead-card"
       style={{ opacity: isDragging ? 0.5 : 1 }}
       onClick={() => onOpenLead(lead)}
-      {...attributes}
-      {...listeners}
+      {...(canWrite ? { ...attributes, ...listeners } : {})}
     >
       <h4>{lead.full_name || 'Unnamed lead'}</h4>
       {lead.suburb && <p className="sub">{lead.suburb}</p>}
@@ -77,13 +79,17 @@ function LeadCard({ lead, profiles, onOpenLead, onMoveStage, today }: {
         )}
       </div>
       <div className="card-stage-row" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
-        <select
-          value={lead.stage}
-          onChange={(e) => onMoveStage(lead, e.target.value as Stage)}
-          aria-label="Change stage"
-        >
-          {STAGES.map((s) => <option key={s} value={s}>{s}</option>)}
-        </select>
+        {canWrite ? (
+          <select
+            value={lead.stage}
+            onChange={(e) => onMoveStage(lead, e.target.value as Stage)}
+            aria-label="Change stage"
+          >
+            {ALL_STAGES.map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
+        ) : (
+          <span className="chip">{lead.stage}</span>
+        )}
       </div>
     </div>
   );
@@ -108,10 +114,12 @@ function StageColumn({ stage, leads, children, muted }: {
 }
 
 export default function PipelineBoard({
-  leads, profiles, search, sourceFilter, toast, onOpenLead,
+  leads, profiles, search, sourceFilter, toast, onOpenLead, canWrite,
   pendingLost, setPendingLost,
 }: Props) {
   const [hideLost, setHideLost] = useState(false);
+  const [hideChurned, setHideChurned] = useState(true);
+  const [pendingChurn, setPendingChurn] = useState<{ lead: Lead } | null>(null);
   const qc = useQueryClient();
   const today = toDateStr(new Date());
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
@@ -127,17 +135,19 @@ export default function PipelineBoard({
     });
   }, [leads, search, sourceFilter]);
 
-  async function moveStage(lead: Lead, toStage: Stage, lostOverride?: { code: string; note: string }) {
+  async function moveStage(lead: Lead, toStage: Stage, opts?: { lost?: { code: string; note: string }; churnReason?: string }) {
     const payload: Record<string, unknown> = { stage: toStage };
-    if (toStage === 'Lost' && lostOverride) {
-      payload.lost_reason_code = lostOverride.code;
-      payload.lost_reason_note = lostOverride.note;
+    if (toStage === 'Lost' && opts?.lost) {
+      payload.lost_reason_code = opts.lost.code;
+      payload.lost_reason_note = opts.lost.note;
     } else if (toStage !== 'Lost' && lead.stage === 'Lost') {
       payload.lost_reason_code = '';
       payload.lost_reason_note = '';
     }
+    if (toStage === 'Churned' && opts?.churnReason) {
+      payload.churn_reason = opts.churnReason;
+    }
 
-    // optimistic update
     const previous = qc.getQueryData<Lead[]>(qk.leads) ?? [];
     qc.setQueryData<Lead[]>(qk.leads, previous.map((l) => (l.id === lead.id ? { ...l, ...payload } as Lead : l)));
 
@@ -151,14 +161,18 @@ export default function PipelineBoard({
   }
 
   function requestMove(lead: Lead, toStage: Stage) {
+    if (toStage === lead.stage) return;
     if (toStage === 'Lost' && lead.stage !== 'Lost') {
       setPendingLost({ lead, toStage });
+      return;
+    }
+    if (toStage === 'Churned' && lead.stage !== 'Churned') {
+      setPendingChurn({ lead });
       return;
     }
     void moveStage(lead, toStage);
   }
 
-  function onDragStart(_e: DragStartEvent) {}
   function onDragEnd(e: DragEndEvent) {
     const lead = leads.find((l) => l.id === e.active.id);
     const toStage = e.over?.id as Stage | undefined;
@@ -167,14 +181,19 @@ export default function PipelineBoard({
   }
 
   const lostLeads = filtered.filter((l) => l.stage === 'Lost');
-  const visibleStages = hideLost ? STAGES.filter((s) => s !== 'Lost') : STAGES;
+  const churnedLeads = filtered.filter((l) => l.stage === 'Churned');
+  const visibleStages = STAGES.filter((s) => !(hideLost && s === 'Lost'));
 
   return (
-    <DndContext sensors={sensors} onDragStart={onDragStart} onDragEnd={onDragEnd}>
+    <DndContext sensors={sensors} onDragEnd={onDragEnd}>
       <div className="toolbar">
         <label className="muted-text" style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
           <input type="checkbox" checked={hideLost} onChange={(e) => setHideLost(e.target.checked)} />
           Hide Lost column
+        </label>
+        <label className="muted-text" style={{ display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
+          <input type="checkbox" checked={!hideChurned} onChange={(e) => setHideChurned(!e.target.checked)} />
+          Show Churned ({churnedLeads.length})
         </label>
       </div>
       <div className="board">
@@ -190,6 +209,7 @@ export default function PipelineBoard({
                   onOpenLead={onOpenLead}
                   onMoveStage={requestMove}
                   today={today}
+                  canWrite={canWrite}
                 />
               ))}
             </StageColumn>
@@ -202,6 +222,21 @@ export default function PipelineBoard({
             </button>
           </div>
         )}
+        {!hideChurned && (
+          <StageColumn stage="Churned" leads={churnedLeads} muted>
+            {churnedLeads.map((lead) => (
+              <LeadCard
+                key={lead.id}
+                lead={lead}
+                profiles={profiles}
+                onOpenLead={onOpenLead}
+                onMoveStage={requestMove}
+                today={today}
+                canWrite={canWrite}
+              />
+            ))}
+          </StageColumn>
+        )}
       </div>
 
       {pendingLost && (
@@ -210,7 +245,20 @@ export default function PipelineBoard({
           onConfirm={(code, note) => {
             const { lead, toStage } = pendingLost;
             setPendingLost(null);
-            void moveStage(lead, toStage, { code, note });
+            void moveStage(lead, toStage, { lost: { code, note } });
+          }}
+        />
+      )}
+
+      {pendingChurn && (
+        <ChurnModal
+          leadName={pendingChurn.lead.full_name}
+          onCancel={() => setPendingChurn(null)}
+          onConfirm={(reason, note) => {
+            const { lead } = pendingChurn;
+            setPendingChurn(null);
+            const combined = [reason, note].filter(Boolean).join(' — ');
+            void moveStage(lead, 'Churned', { churnReason: combined });
           }}
         />
       )}

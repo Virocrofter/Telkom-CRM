@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   activatedInPeriod, activeCustomers, costPerActivation, costPerLead, dueToday,
   filterLeadsInPeriod, filterSpendInPeriod, monthlyRecurringValue, overdueFollowUps,
-  resolveRange, sumSpend, winRate,
+  resolveRange, sumSpend, winRate, churnedInPeriod,
 } from './metrics';
 import type { AdSpendDaily, Lead } from '../types';
 
@@ -128,5 +128,43 @@ describe('MRR', () => {
       lead({ stage: 'Active', monthly_value: null }),
     ];
     expect(monthlyRecurringValue(activeCustomers(leads))).toBe(1000);
+  });
+});
+
+describe('Churned lifecycle', () => {
+  it('moving Active -> Churned drops Active count and MRR', () => {
+    const active = lead({ stage: 'Active', monthly_value: 500 });
+    const churned = { ...active, stage: 'Churned' as const, churned_at: '2026-12-20T00:00:00Z' };
+    expect(activeCustomers([churned])).toHaveLength(0);
+    expect(monthlyRecurringValue(activeCustomers([churned]))).toBe(0);
+    expect(activeCustomers([active])).toHaveLength(1);
+  });
+
+  it('Churned is NOT counted as Lost and does not affect the win-rate denominator', () => {
+    const leads = [
+      lead({ stage: 'Active' }),
+      lead({ stage: 'Churned', churned_at: '2026-12-20T00:00:00Z' }),
+    ];
+    expect(winRate(leads)).toBe(1); // only Active counts; Churned excluded from won+lost
+  });
+
+  it('Churned leads are excluded from overdue and due-today follow-ups', () => {
+    const leads = [
+      lead({ id: 'c1', stage: 'Churned', next_follow_up: '2026-12-29', churned_at: '2026-12-20T00:00:00Z' }),
+      lead({ id: 'c2', stage: 'Churned', next_follow_up: '2026-12-30', churned_at: '2026-12-20T00:00:00Z' }),
+    ];
+    expect(overdueFollowUps(leads, '2026-12-30')).toHaveLength(0);
+    expect(dueToday(leads, '2026-12-30')).toHaveLength(0);
+  });
+
+  it('churnedInPeriod uses churned_at within the range', () => {
+    const leads = [
+      lead({ stage: 'Churned', churned_at: '2026-12-15T00:00:00Z' }),
+      lead({ stage: 'Churned', churned_at: '2026-11-15T00:00:00Z' }),
+      lead({ stage: 'Active' }),
+      lead({ stage: 'Churned', churned_at: null, created_at: '2026-12-10T00:00:00Z' }), // legacy fallback
+    ];
+    const r = churnedInPeriod(leads, { from: '2026-12-01', to: '2026-12-31' });
+    expect(r).toHaveLength(2);
   });
 });

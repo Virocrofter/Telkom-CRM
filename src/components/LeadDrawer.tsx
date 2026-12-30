@@ -6,16 +6,18 @@ import { formatErrorMessage } from '../lib/errors';
 import { qk, useMessageLog, useNotes, useRealtimeMessageLog, useRealtimeNotes, useStageEvents } from '../lib/queries';
 import { providerTag, REPEAT_BADGE_LABEL, REPEAT_BADGE_TITLE } from '../lib/simulate';
 import {
-  COVERAGES, SOURCES, STAGES,
+  COVERAGES, SOURCES, ALL_STAGES,
   type Lead, type Profile, type Source, type Stage,
 } from '../types';
 import LostReasonModal from './LostReasonModal';
+import ChurnModal from './ChurnModal';
 
 interface Props {
   lead: Lead | null; // null = new lead form
   profiles: Profile[];
   onClose: () => void;
   toast: (msg: string) => void;
+  canWrite: boolean;
 }
 
 type FormState = {
@@ -43,12 +45,13 @@ function toForm(lead: Lead | null): FormState {
   };
 }
 
-export default function LeadDrawer({ lead, profiles, onClose, toast }: Props) {
+export default function LeadDrawer({ lead, profiles, onClose, toast, canWrite }: Props) {
   const isNew = lead === null;
   const [form, setForm] = useState<FormState>(() => toForm(lead));
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showLostModal, setShowLostModal] = useState(false);
+  const [showChurnModal, setShowChurnModal] = useState(false);
   const [noteBody, setNoteBody] = useState('');
   const [savingNote, setSavingNote] = useState(false);
 
@@ -78,7 +81,7 @@ export default function LeadDrawer({ lead, profiles, onClose, toast }: Props) {
     setDirty(true);
   }
 
-  async function handleSave(reasonOverride?: { code: string; note: string }) {
+  async function handleSave(reasonOverride?: { code: string; note: string }, churnReason?: string) {
     if (!form.full_name.trim() && !form.phone.trim()) {
       toast('A name or phone number is required.');
       return;
@@ -105,6 +108,9 @@ export default function LeadDrawer({ lead, profiles, onClose, toast }: Props) {
     } else if (form.stage !== 'Lost') {
       payload.lost_reason_code = '';
       payload.lost_reason_note = '';
+    }
+    if (churnReason) {
+      payload.churn_reason = churnReason;
     }
 
     try {
@@ -143,6 +149,10 @@ export default function LeadDrawer({ lead, profiles, onClose, toast }: Props) {
   function onSaveClick() {
     if (form.stage === 'Lost' && (isNew || lead.stage !== 'Lost')) {
       setShowLostModal(true);
+      return;
+    }
+    if (form.stage === 'Churned' && !isNew && lead.stage !== 'Churned') {
+      setShowChurnModal(true);
       return;
     }
     void handleSave();
@@ -220,7 +230,7 @@ export default function LeadDrawer({ lead, profiles, onClose, toast }: Props) {
           <div className="field">
             <label>Stage</label>
             <select value={form.stage} onChange={(e) => set('stage', e.target.value as Stage)}>
-              {STAGES.map((s) => <option key={s}>{s}</option>)}
+              {ALL_STAGES.map((s) => <option key={s}>{s}</option>)}
             </select>
           </div>
           <div className="field">
@@ -258,10 +268,19 @@ export default function LeadDrawer({ lead, profiles, onClose, toast }: Props) {
           </div>
         </div>
 
+        {!isNew && lead.churned_at && (
+          <p className="muted-text" style={{ marginTop: '0.75rem' }}>
+            Churned {new Date(lead.churned_at).toLocaleString('en-ZA')}
+            {lead.churn_reason ? ` — ${lead.churn_reason}` : ''}
+          </p>
+        )}
+
         <div style={{ marginTop: '1rem', display: 'flex', gap: '0.5rem' }}>
-          <button className="btn btn-primary" onClick={onSaveClick} disabled={saving}>
-            {saving ? 'Saving…' : isNew ? 'Create lead' : 'Save lead'}
-          </button>
+          {canWrite && (
+            <button className="btn btn-primary" onClick={onSaveClick} disabled={saving}>
+              {saving ? 'Saving…' : isNew ? 'Create lead' : 'Save lead'}
+            </button>
+          )}
           <button className="btn" onClick={requestClose}>Close</button>
         </div>
 
@@ -278,22 +297,24 @@ export default function LeadDrawer({ lead, profiles, onClose, toast }: Props) {
                 </div>
               ))}
               {(notes ?? []).length === 0 && <p className="muted-text">No notes yet.</p>}
-              <div className="note-form">
-                <div className="field">
-                  <textarea
-                    value={noteBody}
-                    onChange={(e) => setNoteBody(e.target.value)}
-                    placeholder="Add a note — saves instantly…"
-                  />
+              {canWrite && (
+                <div className="note-form">
+                  <div className="field">
+                    <textarea
+                      value={noteBody}
+                      onChange={(e) => setNoteBody(e.target.value)}
+                      placeholder="Add a note — saves instantly…"
+                    />
+                  </div>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    onClick={addNote}
+                    disabled={savingNote || !noteBody.trim()}
+                  >
+                    {savingNote ? 'Saving note…' : 'Add note'}
+                  </button>
                 </div>
-                <button
-                  className="btn btn-primary btn-sm"
-                  onClick={addNote}
-                  disabled={savingNote || !noteBody.trim()}
-                >
-                  {savingNote ? 'Saving note…' : 'Add note'}
-                </button>
-              </div>
+              )}
             </div>
 
             <div className="drawer-section">
@@ -339,6 +360,17 @@ export default function LeadDrawer({ lead, profiles, onClose, toast }: Props) {
           onConfirm={(code, note) => {
             setShowLostModal(false);
             void handleSave({ code, note });
+          }}
+        />
+      )}
+
+      {showChurnModal && lead && (
+        <ChurnModal
+          leadName={lead.full_name}
+          onCancel={() => setShowChurnModal(false)}
+          onConfirm={(reason, note) => {
+            setShowChurnModal(false);
+            void handleSave(undefined, [reason, note].filter(Boolean).join(' — '));
           }}
         />
       )}

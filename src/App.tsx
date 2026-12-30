@@ -3,7 +3,8 @@ import type { Session } from '@supabase/supabase-js';
 import { useQuery } from '@tanstack/react-query';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { formatErrorMessage } from './lib/errors';
-import { qk, useLeads, useProfiles, useRealtimeLeads } from './lib/queries';
+import { qk, useDemoMode, useLeads, useProfiles, useRealtimeLeads } from './lib/queries';
+import { canSimulate, canViewTeam, canWriteLeads } from './lib/permissions';
 import { parseCsvFile, type CsvTable } from './lib/csv';
 import { SOURCES, type Lead, type Stage } from './types';
 import Login from './components/Login';
@@ -14,8 +15,9 @@ import Dashboard from './components/Dashboard';
 import LeadDrawer from './components/LeadDrawer';
 import ImportModal from './components/ImportModal';
 import SimulateLeadModal from './components/SimulateLeadModal';
+import TeamView from './components/TeamView';
 
-type View = 'pipeline' | 'leads' | 'dashboard';
+type View = 'pipeline' | 'leads' | 'dashboard' | 'team';
 type DrawerState = { mode: 'new' } | { mode: 'edit'; lead: Lead } | null;
 
 export default function App() {
@@ -108,6 +110,7 @@ function Shell({ session, view, setView, search, setSearch, sourceFilter, setSou
 
   const { data: leads } = useLeads();
   const { data: profiles } = useProfiles();
+  const { data: demoMode } = useDemoMode();
   useRealtimeLeads();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -139,6 +142,9 @@ function Shell({ session, view, setView, search, setSearch, sourceFilter, setSou
   const existingPhoneKeys = new Set(
     (leads ?? []).map((l) => l.phone_key).filter((k): k is string => !!k),
   );
+  const myRole = profile.role;
+  const canWrite = canWriteLeads(myRole);
+  const simulateVisible = canSimulate(myRole) && (demoMode?.enabled ?? true);
 
   async function handleFileChosen(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -161,11 +167,20 @@ function Shell({ session, view, setView, search, setSearch, sourceFilter, setSou
               {v === 'pipeline' ? 'Pipeline' : v === 'leads' ? 'Leads' : 'Dashboard'}
             </button>
           ))}
+          {canViewTeam(myRole) && (
+            <button className={view === 'team' ? 'active' : ''} onClick={() => setView('team')}>Team</button>
+          )}
         </nav>
         <div className="header-actions">
-          <button className="btn btn-primary btn-sm" onClick={() => setDrawer({ mode: 'new' })}>New lead</button>
-          <button className="btn btn-ghost-dark btn-sm" onClick={() => fileInputRef.current?.click()}>Import CSV</button>
-          <button className="btn btn-ghost-dark btn-sm" onClick={() => setShowSimulate(true)}>Simulate Meta lead</button>
+          {canWrite && (
+            <button className="btn btn-primary btn-sm" onClick={() => setDrawer({ mode: 'new' })}>New lead</button>
+          )}
+          {canWrite && (
+            <button className="btn btn-ghost-dark btn-sm" onClick={() => fileInputRef.current?.click()}>Import CSV</button>
+          )}
+          {simulateVisible && (
+            <button className="btn btn-ghost-dark btn-sm" onClick={() => setShowSimulate(true)}>Simulate Meta lead</button>
+          )}
           <input
             ref={fileInputRef}
             type="file"
@@ -201,6 +216,7 @@ function Shell({ session, view, setView, search, setSearch, sourceFilter, setSou
           sourceFilter={sourceFilter}
           toast={toast}
           onOpenLead={openLead}
+          canWrite={canWrite}
           pendingLost={pendingLost}
           setPendingLost={setPendingLost}
         />
@@ -208,7 +224,8 @@ function Shell({ session, view, setView, search, setSearch, sourceFilter, setSou
       {view === 'leads' && (
         <LeadsTable search={search} sourceFilter={sourceFilter} onOpenLead={openLead} />
       )}
-      {view === 'dashboard' && <Dashboard leads={leads ?? []} role={profile.role} toast={toast} />}
+      {view === 'dashboard' && <Dashboard leads={leads ?? []} role={myRole} toast={toast} />}
+      {view === 'team' && canViewTeam(myRole) && <TeamView myRole={myRole} toast={toast} />}
 
       {drawer && (
         <LeadDrawer
@@ -216,6 +233,7 @@ function Shell({ session, view, setView, search, setSearch, sourceFilter, setSou
           profiles={profiles ?? []}
           onClose={() => setDrawer(null)}
           toast={toast}
+          canWrite={canWrite}
         />
       )}
 
