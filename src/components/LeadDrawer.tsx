@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -49,8 +49,6 @@ export default function LeadDrawer({ lead, profiles, onClose, toast }: Props) {
   const [showLostModal, setShowLostModal] = useState(false);
   const [noteBody, setNoteBody] = useState('');
   const [savingNote, setSavingNote] = useState(false);
-  const formRef = useRef(form);
-  formRef.current = form;
 
   const { data: notes } = useNotes(isNew ? null : lead.id);
   const { data: events } = useStageEvents(isNew ? null : lead.id);

@@ -102,6 +102,7 @@ function Shell({ session, view, setView, search, setSearch, sourceFilter, setSou
   const { data: leads } = useLeads();
   const { data: profiles } = useProfiles();
   useRealtimeLeads();
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   async function signOut() {
     await supabase!.auth.signOut();
@@ -128,7 +129,6 @@ function Shell({ session, view, setView, search, setSearch, sourceFilter, setSou
   }
 
   const openLead = (lead: Lead) => setDrawer({ mode: 'edit', lead });
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const existingPhoneKeys = new Set(
     (leads ?? []).map((l) => l.phone_key).filter((k): k is string => !!k),
   );
