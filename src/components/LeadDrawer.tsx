@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { formatErrorMessage } from '../lib/errors';
 import { qk, useMessageLog, useNotes, useRealtimeMessageLog, useRealtimeNotes, useStageEvents } from '../lib/queries';
 import { providerTag, REPEAT_BADGE_LABEL, REPEAT_BADGE_TITLE } from '../lib/simulate';
 import {
@@ -133,7 +134,7 @@ export default function LeadDrawer({ lead, profiles, onClose, toast }: Props) {
       setDirty(false);
       onClose();
     } catch (err) {
-      toast(`Save failed: ${err instanceof Error ? err.message : String(err)}`);
+      toast(`Save failed: ${formatErrorMessage(err)}`);
     } finally {
       setSaving(false);
     }

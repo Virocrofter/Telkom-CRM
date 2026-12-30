@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../lib/supabase';
+import { formatErrorMessage } from '../lib/errors';
 import { qk, useAdSpend } from '../lib/queries';
 import {
   activatedInPeriod, activeCustomers, costPerActivation, costPerLead, dueToday,
@@ -71,7 +72,7 @@ export default function Dashboard({ leads, role, toast }: { leads: Lead[]; role:
       { onConflict: 'spend_date,campaign' },
     );
     setSavingSpend(false);
-    if (error) toast(`Save failed: ${error.message}`);
+    if (error) toast(`Save failed: ${formatErrorMessage(error)}`);
     else {
       toast('Spend saved (overwrites any existing amount for that day + campaign).');
       setAmount('');

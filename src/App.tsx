@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { useQuery } from '@tanstack/react-query';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
+import { formatErrorMessage } from './lib/errors';
 import { qk, useLeads, useProfiles, useRealtimeLeads } from './lib/queries';
 import { parseCsvFile, type CsvTable } from './lib/csv';
 import { SOURCES, type Lead, type Stage } from './types';
@@ -146,7 +147,7 @@ function Shell({ session, view, setView, search, setSearch, sourceFilter, setSou
     try {
       setCsvTable(await parseCsvFile(file));
     } catch (err) {
-      toast(`Could not read file: ${err instanceof Error ? err.message : String(err)}`);
+      toast(`Could not read file: ${formatErrorMessage(err)}`);
     }
   }
 

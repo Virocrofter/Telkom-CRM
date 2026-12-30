@@ -1,5 +1,6 @@
 // Pure helpers for the Meta lead simulator UI (unit-testable).
 import type { MessageLog } from '../types';
+import { formatErrorMessage } from './errors';
 
 export type IngestOutcome = 'created' | 'repeat_enquiry' | 'duplicate_event';
 
@@ -24,7 +25,7 @@ export function mapIngestError(err: unknown): string {
   if (anyErr?.code === 'PGRST202' || /ingest_lead_event/.test(anyErr?.message ?? '')) {
     return RUN_0003_MESSAGE;
   }
-  return err instanceof Error ? err.message : String(err);
+  return formatErrorMessage(err);
 }
 
 export interface OutcomeLabels {

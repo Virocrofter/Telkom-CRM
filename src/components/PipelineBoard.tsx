@@ -6,6 +6,7 @@ import {
 } from '@dnd-kit/core';
 import { supabase } from '../lib/supabase';
 import { qk } from '../lib/queries';
+import { formatErrorMessage } from '../lib/errors';
 import {
   STAGES, normalisePhone, toDateStr,
   type Lead, type Profile, type Stage,
@@ -143,7 +144,7 @@ export default function PipelineBoard({
     const { error } = await supabase!.from('leads').update(payload).eq('id', lead.id);
     if (error) {
       qc.setQueryData(qk.leads, previous);
-      toast(`Move failed: ${error.message}`);
+      toast(`Move failed: ${formatErrorMessage(error)}`);
     } else {
       qc.invalidateQueries({ queryKey: qk.leads });
     }
