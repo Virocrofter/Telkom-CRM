@@ -33,6 +33,7 @@ export interface Lead {
   activated_at: string | null;
   created_by: string | null;
   deleted_at: string | null;
+  is_repeat_enquiry: boolean;
   version: number;
   created_at: string;
   updated_at: string;

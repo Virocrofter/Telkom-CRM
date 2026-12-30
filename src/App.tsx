@@ -12,6 +12,7 @@ import LeadsTable from './components/LeadsTable';
 import Dashboard from './components/Dashboard';
 import LeadDrawer from './components/LeadDrawer';
 import ImportModal from './components/ImportModal';
+import SimulateLeadModal from './components/SimulateLeadModal';
 
 type View = 'pipeline' | 'leads' | 'dashboard';
 type DrawerState = { mode: 'new' } | { mode: 'edit'; lead: Lead } | null;
@@ -26,6 +27,7 @@ export default function App() {
   const [pendingLost, setPendingLost] = useState<{ lead: Lead; toStage: Stage } | null>(null);
   const [toastMsg, setToastMsg] = useState('');
   const [csvTable, setCsvTable] = useState<CsvTable | null>(null);
+  const [showSimulate, setShowSimulate] = useState(false);
 
   useEffect(() => {
     if (!supabase) return;
@@ -60,6 +62,8 @@ export default function App() {
       setDrawer={setDrawer}
       csvTable={csvTable}
       setCsvTable={setCsvTable}
+      showSimulate={showSimulate}
+      setShowSimulate={setShowSimulate}
       pendingLost={pendingLost}
       setPendingLost={setPendingLost}
       toast={toast}
@@ -68,7 +72,7 @@ export default function App() {
   );
 }
 
-function Shell({ session, view, setView, search, setSearch, sourceFilter, setSourceFilter, drawer, setDrawer, csvTable, setCsvTable, pendingLost, setPendingLost, toast, toastMsg }: {
+function Shell({ session, view, setView, search, setSearch, sourceFilter, setSourceFilter, drawer, setDrawer, csvTable, setCsvTable, showSimulate, setShowSimulate, pendingLost, setPendingLost, toast, toastMsg }: {
   session: Session;
   view: View;
   setView: (v: View) => void;
@@ -80,6 +84,8 @@ function Shell({ session, view, setView, search, setSearch, sourceFilter, setSou
   setDrawer: (d: DrawerState) => void;
   csvTable: CsvTable | null;
   setCsvTable: (t: CsvTable | null) => void;
+  showSimulate: boolean;
+  setShowSimulate: (v: boolean) => void;
   pendingLost: { lead: Lead; toStage: Stage } | null;
   setPendingLost: (v: { lead: Lead; toStage: Stage } | null) => void;
   toast: (m: string) => void;
@@ -158,6 +164,7 @@ function Shell({ session, view, setView, search, setSearch, sourceFilter, setSou
         <div className="header-actions">
           <button className="btn btn-primary btn-sm" onClick={() => setDrawer({ mode: 'new' })}>New lead</button>
           <button className="btn btn-ghost-dark btn-sm" onClick={() => fileInputRef.current?.click()}>Import CSV</button>
+          <button className="btn btn-ghost-dark btn-sm" onClick={() => setShowSimulate(true)}>Simulate Meta lead</button>
           <input
             ref={fileInputRef}
             type="file"
@@ -219,6 +226,8 @@ function Shell({ session, view, setView, search, setSearch, sourceFilter, setSou
           toast={toast}
         />
       )}
+
+      {showSimulate && <SimulateLeadModal onClose={() => setShowSimulate(false)} />}
 
       {toastMsg && (
         <div className="modal-overlay" style={{ background: 'transparent', pointerEvents: 'none', alignItems: 'flex-end', justifyContent: 'center' }}>

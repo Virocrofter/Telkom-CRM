@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { supabase } from './supabase';
 import type { AdSpendDaily, Lead, MessageLog, Note, Profile, StageEvent } from '../types';
@@ -221,4 +221,48 @@ export function useRealtimeNotes(leadId: string | null) {
       client.removeChannel(channel);
     };
   }, [qc, leadId]);
+}
+
+export function useRealtimeMessageLog(leadId: string | null) {
+  const qc = useQueryClient();
+  useEffect(() => {
+    const client = supabase;
+    if (!client || !leadId) return;
+    const channel = client
+      .channel(`msglog-${leadId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'message_log', filter: `lead_id=eq.${leadId}` }, () =>
+        qc.invalidateQueries({ queryKey: qk.messageLog(leadId) })
+      )
+      .subscribe();
+    return () => {
+      client.removeChannel(channel);
+    };
+  }, [qc, leadId]);
+}
+
+export interface SimulateLeadInput {
+  p_event_key: string;
+  p_leadgen_id: string;
+  p_full_name: string;
+  p_phone: string;
+  p_email: string;
+  p_suburb: string;
+  p_package: string;
+  p_campaign: string;
+}
+
+export function useSimulateLead() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: SimulateLeadInput) => {
+      const { data, error } = await supabase!.rpc('ingest_lead_event', input);
+      if (error) throw error;
+      return (data ?? {}) as import('./simulate').IngestResult;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.leads });
+      qc.invalidateQueries({ queryKey: ['leads-page'] });
+      qc.invalidateQueries({ queryKey: ['message-log'] });
+    },
+  });
 }

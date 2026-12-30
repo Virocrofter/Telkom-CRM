@@ -10,6 +10,7 @@ import {
   STAGES, normalisePhone, toDateStr,
   type Lead, type Profile, type Stage,
 } from '../types';
+import { REPEAT_BADGE_LABEL, REPEAT_BADGE_TITLE } from '../lib/simulate';
 import LostReasonModal from './LostReasonModal';
 
 interface Props {
@@ -58,6 +59,9 @@ function LeadCard({ lead, profiles, onOpenLead, onMoveStage, today }: {
       <div className="card-row">
         <span className="chip">{lead.source}</span>
         {owner && <span className="badge badge-owner">{owner}</span>}
+        {lead.is_repeat_enquiry && (
+          <span className="badge badge-repeat" title={REPEAT_BADGE_TITLE}>{REPEAT_BADGE_LABEL}</span>
+        )}
         {followUpBadge(lead, today)}
         {lead.stage === 'Lost' && lead.lost_reason_code && (
           <span className="chip">Lost: {lead.lost_reason_code}</span>

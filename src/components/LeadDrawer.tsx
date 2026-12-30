@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { qk, useMessageLog, useNotes, useRealtimeNotes, useStageEvents } from '../lib/queries';
+import { qk, useMessageLog, useNotes, useRealtimeMessageLog, useRealtimeNotes, useStageEvents } from '../lib/queries';
+import { providerTag, REPEAT_BADGE_LABEL, REPEAT_BADGE_TITLE } from '../lib/simulate';
 import {
   COVERAGES, SOURCES, STAGES,
   type Lead, type Profile, type Source, type Stage,
@@ -54,6 +55,7 @@ export default function LeadDrawer({ lead, profiles, onClose, toast }: Props) {
   const { data: events } = useStageEvents(isNew ? null : lead.id);
   const { data: messageLog } = useMessageLog(isNew ? null : lead.id);
   useRealtimeNotes(isNew ? null : lead.id);
+  useRealtimeMessageLog(isNew ? null : lead.id);
   const qc = useQueryClient();
 
   useEffect(() => {
@@ -176,6 +178,12 @@ export default function LeadDrawer({ lead, profiles, onClose, toast }: Props) {
           <X size={16} />
         </button>
         <h2>{isNew ? 'New lead' : lead.full_name || 'Unnamed lead'}</h2>
+        {!isNew && lead.is_repeat_enquiry && (
+          <p>
+            <span className="badge badge-repeat" title={REPEAT_BADGE_TITLE}>{REPEAT_BADGE_LABEL}</span>{' '}
+            <span className="muted-text" style={{ fontSize: '0.75rem' }}>Automated welcome WhatsApp suppressed on ingestion.</span>
+          </p>
+        )}
 
         <div className="drawer-grid">
           <div className="field full">
@@ -313,6 +321,7 @@ export default function LeadDrawer({ lead, profiles, onClose, toast }: Props) {
                   <span className={`badge ${m.status === 'failed' ? 'badge-overdue' : m.status === 'delivered' || m.status === 'read' ? 'badge-owner' : 'badge-today'}`}>
                     {m.status}
                   </span>{' '}
+                  {providerTag(m) && <span className="badge badge-simulated">{providerTag(m)}</span>}{' '}
                   {m.direction} · {m.template_name || m.provider}
                   {m.status === 'failed' && m.error_text && <div className="meta">{m.error_text}</div>}
                   <div className="meta">{new Date(m.created_at).toLocaleString('en-ZA')}</div>

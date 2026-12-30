@@ -162,6 +162,11 @@ a { color: var(--red); }
 .badge-overdue { background: var(--red); color: #fff; }
 .badge-today { background: var(--amber-bg); color: var(--amber); }
 .badge-owner { background: var(--green-bg); color: var(--green); }
+.badge-repeat { background: var(--amber-bg); color: var(--amber); }
+.badge-simulated { background: var(--surface-2); color: var(--muted); border: 1px dashed var(--border); }
+.outcome-success { border-left: 4px solid var(--green); }
+.outcome-warning { border-left: 4px solid var(--amber); }
+.outcome-muted { border-left: 4px solid var(--muted); }
 .card-actions { display: flex; gap: 0.4rem; margin-top: 0.4rem; align-items: center; }
 .card-actions a {
   font-size: 0.75rem;
